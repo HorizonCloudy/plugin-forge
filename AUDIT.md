@@ -1484,3 +1484,53 @@ pytest 47 → 58。CI 的 pytest 步骤改名点明覆盖哪三个文件，保�
 - 探针默认覆盖面仍是两份文档。`references/neko/` 那 21 份也带行号形状（`host.py:11`、`schema.py:107` 这类），
   本轮没纳入；要纳就得先把它们改成全路径写法。
 - 上游 `main` 会一直前进。今天所有结论钉在 `e14f61963`；下一轮先跑 `--fresh`。
+
+## neko-plugin-sandbox 增加 run 子命令（2026-12-02）
+
+**动机**：上一版只能证明「加载了、注册了」。`status` 只打 GET，从不调入口，于是「插件在宿主里
+到底能不能被调起来」只能靠人手工 `POST /runs` 再轮询——手工步骤在结论里写不清，也没法回归。
+
+**改动范围**（只在 `skills/neko-plugin-sandbox/`，前端由工坊另做）：
+
+| 文件 | 改了什么 |
+|---|---|
+| `scripts/sandbox.py` | 新增 `run` 子命令与 Run Protocol 客户端（`http_json` / `run_over_http` / `classify_run_failure` / `export_summary` / `cleanup_run_dirs` / `scan_capabilities`）；全局 `--json` 事件；宿主启动改为 `python -I` + cwd `<ROOT>/runwork/server`（`_launch_server`，`start`/`serve`/`run` 共用）；`die()` 记最后一条错误供事件使用 |
+| `SKILL.md` | 契约表补 `/runs` 鉴权与三步、终态；新增「真调入口（run）」一节（步骤表、退出码表、试运行保护、产物与清理）；隔离清单补第 7 条；失败判定补 4 行 |
+| `references/run-events.md` | 新增：`--json` 事件格式（字段、每步 data、退出码、repro、典型流、产物目录），给工坊前端对接 |
+| `agents/plugin-forge-sandbox.md` | 「边界」从「不能证明入口能被调用（手工步骤）」改成「`run` 证这一次调用」；归因四类 → 五类；补 `--json` 与 `--yes` 口径 |
+| `skills/plugin-forge/references/profile-neko.md` | §7 补 `/runs` 完整契约与鉴权判据、试运行保护用的 `analyze_capabilities` 与三个风险权限 id（全部读于 `870bc5c`，2026-12-02） |
+
+**安全面（逐条）**：
+
+- 网络：新增的请求**只打 `127.0.0.1`**，复用既有的 `_NO_PROXY_OPENER` 绕过系统代理；
+  不发 `Origin`/`Referer`/`Sec-Fetch-*`（这正是宿主「无 Origin 本机调用」的兼容通路，
+  发了反而要 CSRF token）。两处 `urlopen` 已逐行声明（SEC-4），`security_audit` 100/100。
+- 执行：`subprocess` 全部列表参数、无 `shell=True`；`python -I` 只用于宿主与扫描子进程。
+- 删除面：`cleanup_run_dirs` 只删 `<ROOT>/runs` 的**一级**子目录，且必须带 `sandbox-run.json`
+  标记、`resolve().parent` 仍等于 base、`--keep` 指定者跳过。自检里有一条「`runs` 之外的目录不许动」。
+- 凭据：复用 `_server_env`，未新增环境变量透传；`--args` 原样进请求体，不落日志以外的位置。
+- **明确不声称安全**：试运行保护是静态提示（`analyze_capabilities` 只读源码，动态路径扫不到），
+  `--yes` 可绕过。文档与事件文案统一写「试运行保护」，不写「安全沙箱」。
+
+**验证**（本机实跑，2026-12-02）：
+
+| 项 | 结果 |
+|---|---|
+| `sandbox.py --self-test` | **PASS，232 项**（原 209 项 → 新增 23 项 run/清理/事件用例） |
+| mock HTTP 覆盖 | 成功 / 入口报错(10) / 超时取消(16) / 鉴权错(13,auth) / `/runs` 404(14) / 未知状态(14) / 依赖缺失(11) / 平台限制(12) |
+| 反向对照 3 条 | 改坏 `version` 归因码 → FAIL 退 1；去掉 cancel 调用 → FAIL 退 1；清理忽略保留期与 marker → FAIL 退 1 |
+| 端到端（mock 宿主，`--json`） | 8 条事件、stdout 零杂质、`exit=0`；`--yes` 去掉后 `confirm_required` 且**零 HTTP 请求**、`exit=20` |
+| 宿主新起路径 | 探针确认 `sys.flags.isolated=1`、cwd=`<ROOT>/runwork/server`、`LOCALAPPDATA` 已重定向 |
+| `pytest -q` | 通过（含 3 条人设路径/口径杆） |
+| `security_audit . --fail-unclear --strict-placeholder --strict-declared` | 100/100，0 处未声明 |
+
+**残留风险（写清楚，不算已解决）**：
+
+1. 试运行保护挡不住蓄意绕过：入口在运行时拼路径、`importlib` 动态导入、经第三方包间接写盘，
+   静态分析都看不见。要更强的隔离得换低权限账户/容器，不在本 skill 范围。
+2. `export.json` 原样保存插件返回，**可能含用户数据或密钥**（插件自己导出的）。7 天自动清理只是
+   时间边界，不是脱敏；共享机器上跑完应立即 `--keep-days 0` 或手工删。
+3. `run` 只验证「这一次、这组参数」。并发、重复调用幂等、被取消后的收尾都不在证明范围内，
+   `agents/plugin-forge-sandbox.md` 的边界已按这句改写。
+4. 宿主侧预算（入口 30s / 整次 run 300s）没被 `--timeout` 覆盖，`--timeout` 更大也不会让入口跑更久；
+   这条写进了 SKILL.md，避免下一个人拿它当「放宽执行时间」的开关。

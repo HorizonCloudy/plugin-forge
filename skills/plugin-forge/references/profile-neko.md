@@ -158,7 +158,34 @@ gh api repos/Project-N-E-K-O/N.E.K.O/contents/scripts/custom_channels/neko_chann
   `build`、`install`、`analyze`、`publish` `[FACT] plugin/neko_plugin_cli/cli.py: build_parser 里的 9 个 *_cmd.register 调用（main db81c1be0 于 2026-11-17 实测为 105-113 行）` + 各 `*_cmd.register`
   （`sync` 由 `deps_cmd.py` 注册；`validate_cmd.py` 与 `release_cmd.py` 都存在但**不注册动词**：`release_cmd` 是 check/precheck/publish 的内部引擎，`validate_cmd` 由 `release_cmd` 调用）。
   **没有 `run` / `release` / `deps` 动词** —— 别按这些名字调，会 unknown command。
-- 沙箱脚本：`skills/neko-plugin-sandbox/scripts/sandbox.py`（`doctor` / `prepare` / `sync` / `install` / `plugin-add` / `plugin-rm` / `serve` / `start` / `status` / `stop`）。原 `neko-plugin-ops/` 那份已在 v2.0.0 退役（AUDIT.md 整合记录），缺 plugin-id 校验与停止前的进程身份检查，不要用。`inspect` 是宿主 `neko-plugin` CLI 的输出对象，不是沙箱子命令。
+- **`/runs` 调用契约（写客户端照这一节抄，别猜）** `[FACT]`（全部读于 `870bc5c`，2026-12-02）：
+  - 建 run：`POST /runs`，体 = `RunCreateRequest`（`plugin_id` / `entry_id` 必填，`args` 默认 `{}`，
+    `task_id` / `trace_id` / `idempotency_key` 可选）
+    `[FACT] plugin/_types/models.py: RunCreateRequest（27）、RunCreateResponse（36）、RunStatus（16，七个取值：queued/running/succeeded/failed/canceled/timeout/cancel_requested）`。
+    **200 只代表「建好了」，`status` 必然是 `queued`**：执行是后台 task，插件报错不在这条响应里。
+  - 查状态：`GET /runs/{run_id}` → `RunRecord`（`status` / `error{code,message,details}` / `result_refs` / `progress` 一组）
+    `[FACT] plugin/runs/manager.py: RunRecord（64）；create_run（907）`。集合 `GET /runs` 仍不存在（405）。
+  - 取结果：`GET /runs/{run_id}/export?after=&limit=`（`limit` 1..2000，默认 200）→ `{items, next_after}`；
+    item 的 `type ∈ text|json|url|binary_url|binary`，入口调用的返回固定落在 `label=trigger_response` 的 json item
+    `[FACT] plugin/server/routes/runs.py: runs_export（109，query 形参在 110-112）；plugin/runs/manager.py: ExportItem（40）、list_export_for_run（490）`。
+  - 取消：`POST /runs/{run_id}/cancel`，体可省（`{"reason": "..."}`）→ 返回取消后的 `RunRecord`
+    `[FACT] plugin/server/routes/runs.py: runs_cancel（92）`。终态 `canceled` 与 `timeout` 都不算插件代码错。
+  - **鉴权（最容易猜错的一条）**：三条变更路由挂在 `PluginPageMutationGuardedRoute` 上
+    `[FACT] plugin/server/routes/runs.py: mutation_router（26）`，守卫是 `require_plugin_page_mutation_access`
+    `[FACT] plugin/server/infrastructure/mutation_auth.py: require_plugin_page_mutation_access（216）、_authorize_mutation（246）、_local_request（115）`：
+    无 `Origin` 的本机调用**不需要** `X-CSRF-Token`（判据是 client 与 Host 都是回环、且没有 `X-Forwarded-*`，
+    `_local_request` 在 115 行判的就是这三条）；带了 `Origin` 就必须带对的 token（`GET /security/csrf-token` 可取），带错 403 `csrf_validation_failed`。
+    ⇒ 本机脚本**别发 Origin / Referer / Sec-Fetch-\***，发了等于给自己加一道门。
+  - 失败归因看 `RunRecord.error.code`（`PLUGIN_ERROR` / `DEPENDENCY_MISSING` / `PLUGIN_NOT_RUNNING` / `TIMEOUT` / `CANCELED`…），
+    不看 HTTP 状态；HTTP 层只在「404/405/422」时说明接口版本对不上。
+- **试运行保护用宿主自己的静态分析**：`analyze_capabilities(root)` 返回 `permissions` 字典（键是权限 id）
+  `[FACT] plugin/core/capability_analysis.py: analyze_capabilities（2479）`；风险面就三个 id：
+  `system.fs:write` / `system.network:connect`（含 `:listen`）/ `system.process:spawn`
+  `[FACT] plugin/sdk/shared/permissions/catalog.py: 三处 PermissionSpec 在 32、35、36 行`。
+  它只读源码、不 import 插件，所以扫得出 `eval` 也扫不出运行时才拼出来的路径——**它是提示，不是边界**。
+- 沙箱脚本：`skills/neko-plugin-sandbox/scripts/sandbox.py`（`doctor` / `prepare` / `sync` / `install` / `plugin-add` / `plugin-rm` / `serve` / `start` / `status` / `stop` / `run`）。原 `neko-plugin-ops/` 那份已在 v2.0.0 退役（AUDIT.md 整合记录），缺 plugin-id 校验与停止前的进程身份检查，不要用。`inspect` 是宿主 `neko-plugin` CLI 的输出对象，不是沙箱子命令。
+  `run <plugin_id> <entry>` 是**唯一**会真调入口的命令：`POST /runs` → 轮询 `GET /runs/{id}` → `GET /runs/{id}/export`，
+  超时先 `POST /runs/{id}/cancel`；加 `--json` 时每一步一行事件（格式见 `skills/neko-plugin-sandbox/references/run-events.md`）。
   加载插件前 `uv run neko-plugin check <id>` 需 0 error；`inspect` 出现 "declared but NOT registered" = entry-404 根因。
 
 ### 7.1 打包与自安装（本机实测 2026-11-12；下列符号已在 main `e14f61963` 复核存在（2026-11-17），并把每个符号的行号一并写出来。以前只写符号名，探针看不见这一节，行号漂了也没人知道）
@@ -217,6 +244,14 @@ gh api repos/Project-N-E-K-O/N.E.K.O/contents/scripts/custom_channels/neko_chann
 12. 缺 `.vscode/settings.json` / `tasks.json`：Market 的 Release check（`neko-plugin check -r`）硬性要求这两个文件存在且为合法 JSON，缺失即阻断发布；Verify 流程先挂 Ruff 时该错误从不暴露（步骤顺序掩盖）。修法：`neko-plugin setup-repo <dir> --no-readme --no-tests --no-gitignore` 只生成支持文件；入库前把 `nekoPlugin.repoRoot` 的本机绝对路径改为空串（公开仓不带机器路径）。
 
 ## 10. 复核记录
+- **2026-12-02 补 §7 的 `/runs` 调用契约（实读 `870bc5c`）**：新增建 run / 查状态 / 取 export / 取消四条，
+  请求体与返回字段以 `plugin/_types/models.py: RunCreateRequest（27）、RunCreateResponse（36）、RunStatus（16）`
+  与 `plugin/runs/manager.py: RunRecord（64）` 为准；鉴权那条按 `plugin/server/infrastructure/mutation_auth.py`
+  的 `require_plugin_page_mutation_access（216）`/`_authorize_mutation（246）`/`_local_request（115）` 实读改写：
+  **无 Origin 的本机调用不需要 token**，带 Origin 才需要。同时记下试运行保护用的
+  `analyze_capabilities`（2479）与三个风险权限 id：`plugin/sdk/shared/permissions/catalog.py` 的
+  `PermissionSpec`（32、35、36 行）。
+  这次只补契约，没有推翻 §3/§7 的既有结论；⓪ 的门禁照旧先跑。
 - **2026-11-10 对齐上游 main `d597dae`（实读源码）**：
   ① §4 新增「只读 OS 活动快照」支持项——旧版把桌面能力一刀切否掉，会**误封**只需"用户忙闲 / 前台类别 / idle 秒数"的方案；
   同时把"不支持"精确到**无鼠标/触摸事件推送**（`plugin/sdk` grep 零命中）。
