@@ -11,9 +11,9 @@
 - **禁止**：生产环境、第三方系统、公网上的任何服务、用户真实数据目录。
 - 开打前写一张 allowlist（计划文件第一段）：目标 URL / 端口 / 容器名 / 进程、允许的技术、
   禁止的技术、测试时间窗、停止条件、谁批准。
-- **PentAGI 是自治渗透 agent，单独授权**：它自己会侦察、选工具、尝试利用。必须
+- **AI 渗透 agent 是自治工具，单独授权**：它们会自己侦察、选工具、尝试利用。必须
   (a) 用户对本轮明确点头；(b) 跑在 Docker 沙箱 + 隔离网络；(c) 控制台不挂公网。
-  没有这三条就只跑 L4 的基线扫描器，并在结论里写「PentAGI 未跑 + 原因」，不许写成已压。
+  没有这三条就只跑 L4 的基线扫描器，并在结论里写「AI 渗透 agent 未跑 + 原因」，不许写成已压。
 
 ## 1. 看制作的是什么 → 选测试面（定向计划的核心）
 
@@ -40,52 +40,174 @@
    判据：soak 期间有界，不是「跑完没崩」。
 4. **故障面**：依赖超时 / 5xx / 限流、网络断、磁盘满、宿主重启、进程被杀。
    判据：有降级、有错误码、不吞异常、不留半态。
-5. **安全面**：未鉴权访问、越权、注入、路径穿越、敏感信息落日志；L4 时加基线扫描与 PentAGI。
+5. **安全面**：未鉴权访问、越权、注入、路径穿越、敏感信息落日志；L4 时加基线扫描与 AI 渗透 agent。
 6. **恢复面**：取消（`CancelledError`）、超时、崩溃后重启、清理。判据：可恢复、无残留、
    取消后不再产生副作用。
 
-## 3. 阶梯与工具（按任务规模取用）
+## 3. 阶梯与工具目录（全量）
 
-- **L1 属性 / 模糊**：Hypothesis、fast-check；语言 fuzz 入口（Atheris / Jazzer / cargo-fuzz / go-fuzz）；
-  解析器类代码优先 AFL++。有 sanitizer（ASan / UBSan / TSan）就一起开。
-- **L2 负载**：HTTP / gRPC 用 k6、vegeta、ghz、wrk、hey；有状态流程用 Locust。
-  先 ramp（找拐点）再 soak（至少 30 分钟，或用户给的时长）。盯 p50 / p95 / p99、
-  错误率、RSS、FD、磁盘，不只看平均值。
-- **L3 故障注入**：Toxiproxy（延迟 / 断网 / 限速）、Chaos Mesh / Litmus（模拟环境）、
-  手工 kill / 重启 / 填盘。每个故障配一个「预期降级」断言。
-- **L4 安全压测**：先跑 ZAP、nuclei、ffuf 的基线；再按 §4 跑 PentAGI。
-  工具默认配置不等于安全结论，命中要逐条人工判定。
-- **L5 回归固化**：每个崩溃 / 超时 / 越权 → 最小复现 → 进测试集（先红后绿）。
-  没有复现的发现只能记 `[未核验]`，不许当已修。
+工具是引擎，计划定用例：先按 §1 / §2 选面和用例，再从下表挑能跑这个用例的工具。
+同一层不必全跑，但每个交付物至少覆盖对应层的必做项。
+**事实口径**：机制来自 2026-12-06 的调研快照（`学习/AI渗透测试与程序压测工具-2026-12-06.md`）；
+star 数、许可、版本、默认配置都会变，用前现查，不许照抄旧快照当事实 `[未核验]`。
+
+### L1 属性 / 模糊（找崩溃）
+
+| 工具 | 机制 | 何时选 |
+|---|---|---|
+| Hypothesis | Python 属性测试 | 被测逻辑是 Python、有可断言的输入输出关系 |
+| fast-check | TypeScript 属性测试 | 扩展是 TS、world / provider 的纯逻辑 |
+| Atheris | Python 覆盖率引导 fuzz | Python 解析器、协议处理 |
+| Jazzer | JVM fuzz | Java / Kotlin 依赖路径 |
+| cargo-fuzz | Rust fuzz（libFuzzer 引擎） | Rust 扩展或解析库 |
+| go-fuzz | Go fuzz | Go 编写的 sidecar / CLI |
+| AFL++ | 覆盖率引导 fuzz，找崩溃与挂起 | 二进制解析、文件格式、native 代码 |
+| libFuzzer | 同语言内嵌的覆盖率引导 fuzz | C/C++ 目标、可写 harness |
+| honggfuzz | 覆盖率引导 fuzz，硬件反馈 | 需要多线程 / 持久模式的 native 目标 |
+| Boofuzz | 网络协议模糊测试 | 扩展监听 TCP / UDP、有自定义协议 |
+| OSS-Fuzz | 持续模糊测试基建 | 开源项目长期跑、要 Google 基建 |
+| ClusterFuzzLite | 轻量持续 fuzz，可进 CI | 自己的仓想在 CI 里跑 fuzz |
+| ASan / UBSan / TSan | 内存 / 未定义行为 / 竞态检测 | 跑 fuzz 与负载时一起开 |
+| Valgrind | 内存与线程错误、泄漏 | 没有 sanitizer 构建时的兜底 |
+
+判据：崩溃、挂起（有输入不返回）、sanitizer 报告、不可接受的内存增长。每个崩溃都要留最小复现。
+
+### L2 负载（找拐点与泄漏）
+
+| 工具 | 机制 | 何时选 |
+|---|---|---|
+| k6 | Go 内核、JS 写脚本 | CI 友好、ramp / soak 场景的首选 |
+| JMeter | Java、GUI | 老牌全能，复杂协议与报表，较重 |
+| Gatling | Scala DSL、高并发 | 高并发、报告好看、要代码化 |
+| Locust | Python 写用户行为 | 有状态流程、多步交互 |
+| vegeta | Go 命令行、恒定速率 | 简单直接、固定 RPS |
+| wrk | 裸 HTTP 微基准 | 快速量吞吐上限 |
+| ab | Apache 自带 | 最小可用，粗但快 |
+| hey | Go 命令行 | wrk 的替代，带延迟分布 |
+| ghz | gRPC 压测 | gRPC 入口 |
+| 阿里云 PTS / 腾讯优测 | 托管压测平台 | 要百万级并发时；只打自己的部署，注意数据出域 |
+
+先 ramp（逐步加并发找拐点）再 soak（至少 30 分钟，或用户给的时长）。
+盯 p50 / p95 / p99、错误率、RSS、FD、磁盘、事件循环阻塞，不只看平均值。
+
+### L3 故障注入（找降级与半态）
+
+| 工具 | 机制 | 何时选 |
+|---|---|---|
+| Toxiproxy | 代理层注入延迟 / 断网 / 限速 / 重置 | 任何网络依赖，最轻 |
+| Chaos Mesh | k8s 混沌：网络、磁盘、Pod、时间 | 目标跑在 Kubernetes 模拟环境 |
+| Litmus | k8s 混沌，声明式 | 同上，想要更多实验库 |
+| Chaos Monkey | 随机杀实例 | 模拟环境里验自愈与重启 |
+
+手工 kill / 重启 / 填盘也是合法手段。每个故障配一个「预期降级」断言：
+没有断言的故障注入等于没测。
+
+### L4 安全压测（先基线，再 AI 渗透 agent）
+
+**4a 基线扫描器**（便宜、可重复，先跑）
+
+| 工具 | 机制 | 何时选 |
+|---|---|---|
+| OWASP ZAP | Web / API 动态扫描 | 扩展暴露 HTTP 面 |
+| Burp Suite | 手工 + 自动 Web 测试 | 要人机结合深挖 |
+| nuclei | 模板化漏洞扫描 | 快速过已知 CVE / 暴露面 |
+| ffuf | 目录 / 参数枚举 | 找未列出的路由与入口 |
+
+**4b AI 渗透 agent**（按「自治程度」分组；机制与分组取自调研快照，细节用前现查）
+
+| 工具 | 形态 / 机制 | 何时选 | 注意 |
+|---|---|---|---|
+| PentAGI | 多 agent 自治渗透，Docker 沙箱跑 20+ 工具 | 要端到端杀伤链演练 | MIT + 可接受使用 EULA；2026 有被威胁者滥用的报告 |
+| Strix | agent 图，测源码与在线 Web 应用，目标出可用 PoC | 要能复现的 PoC | Apache-2.0；另有付费 Strix Cloud；部分部署暴露服务 |
+| RedAmon | 自托管多用户平台，攻击面知识图谱，自治 agent 提修复建议 | 要攻击面全景 + 修复建议 | 实测能串成管理员权限 |
+| Xalgorix | 22 阶段方法论，逐洞 exploit 验证，出 CVSS PDF | Web / API 报告交付 | 报告为主，过程要人审 |
+| Pentest-Swarm-AI | agent 群协同找洞并证明 | 实验 swarm 打法 | AGPL-3.0，Armur 出品，排名带厂商立场 |
+| DarkMoon | 网络杀伤链类自治框架 | 端到端演练 | star 快照未核 |
+| LuaN1aoAgent | 同上 | 同上 | 同上 |
+| AIRecon | 侦察为主 | 先摸清资产面 | 同上 |
+| cain-agent | 自治渗透 | 实验 | 同上 |
+| PentestCode | 自治渗透 | 实验 | 同上 |
+| redcell | 自治渗透 | 实验 | 同上 |
+| HexStrike AI | MCP server，把 150+ 安全工具暴露给 Claude Desktop / Cursor | 已经用通用编码 agent、想给它加军火库 | 本身不是自治 agent；**默认无鉴权**，只绑本机 |
+| CyberStrikeAI | MCP 工具 + RAG + 攻击链建模 + WebShell 管理 + 内建 C2 | 红队一体工作台 | 带后渗透组件，风险更高；同名仓多 |
+| RAPTOR | 给通用编码 agent 套攻击技能的 harness | 复用现有 agent | harness 类，纪律靠调用方 |
+| Cybermes | harness | 同上 | 同上 |
+| cyber-harness | harness | 同上 | 同上 |
+| Nebula | 给人类测试员的 AI 工作台（资产、浏览器会话、Kali 终端、发现、报告） | 人在环中、不当自治 | 辅助人，不是自治 |
+| Shannon | 白盒 Web 渗透，只报带可用 exploit 的发现 | 有源码、想进 CI | 开源 + Pro 50 美元/开发者/月 |
+| PentestGPT | 推理 / 生成 / 解析三模块分工，维护整体进度 | 学习与半自动 | 老牌；实测容易默认走 OpenAI，配置不听话 |
+| T3MP3ST | harness，把现有编码 agent 变零日猎手 | 已有 code agent | 7.0k star 快照；两个同名仓关系未核 |
+| PentesterFlow | Web / API 流程化渗透 | 实验 | star 快照未核 |
+| deadend-cli | 小型 Web/API 工具 | 轻量检查 | 存在感低 |
+| Apex | Web/API 方向 | 实验 | star 快照未核 |
+| Sage | 接 C2 的 agent | 后渗透实验 | 需要 C2，风险高 |
+| echidna | 在 Mythic C2 里当 LLM 操作员 | 后渗透实验 | 同上 |
+| virga | 模型装进 implant | 研究 | 同上 |
+| Pojun / FORANG / ycode | ARTEX 派生（FORANG 接 C2） | **不建议** | 派生仓来源不明 |
+| ScopeWeaver | ARTEX 派生，英/韩本地化 | **不建议** | 同上 |
+| Incalmo / hackingBuddyGPT / VulnBot / HackSynth / AutoPT / Ares | 研究原型 | 学术对比 | 生产可用性未核 |
+| Cairn | 不设固定角色，worker 在共享事实图上协作（黑板） | 研究 / CTF | **默认无鉴权**；2026-11-12 Unit 42 报过用其定制 fork 的自治攻击行动 |
+| CAI（Cybersecurity AI） | CTF、赏金、OT / 机器人安全研究框架 | 研究 | 2026 已归档，作者转向商业产品 |
+| Agent Zero | 通用 agent | 通用自动化 | **默认无鉴权**，被威胁者试过 |
+| ARTEX | 多 agent 自治渗透平台 | **禁用** | 作者 2026-10-08 自行下架；派生仓与暴露控制台仍大量存在 |
+| NeuroSploit | Rust | 自己先验 | 实测启动失败 |
+
+**4c 找漏洞的 agent（审代码，不打进去）**：Aardvark（OpenAI 的 agentic security researcher）、
+BugTraceAI（30+ agent、6 persona 的赏金框架）、bughunter-ai（把 Claude Code 改成 bug hunter）、
+sapper-v2、PentestAgent（终端优先，assist / agent / crew / 交互四种模式 + 攻击剧本）。
+
+**4d 测 AI 本身（red team AI）**：AgentSafeLabs（把 agent 包一层，按 OWASP Agentic Top 10 跑测试）、
+lasso 那类商业 LLM 红队。方向不同：4b 是拿 AI 打你的系统，4d 是测 AI 自己的安全。
+
+**选型顺序**：先 4a 基线 → 有源码就 Shannon / Strix 做白盒 PoC → 要端到端演练才上 PentAGI / RedAmon / Xalgorix →
+只想要工作台就 Nebula / HexStrike。同一轮最多一个自治 agent 在跑，避免两个 agent 互相干扰、证据混在一起。
+
+### L5 回归固化
+
+每个崩溃 / 超时 / 越权 → 最小复现 → 进测试集（先红后绿）。
+没有复现的发现只能记 `[未核验]`，不许当已修。
 
 规模档：小改动跑 L1 + L2 冒烟（2 分钟）；中等跑 L1–L3；全量加 L4 与 30 分钟 soak。
 
-## 4. PentAGI 运行规程（自治渗透压测）
+## 4. AI 渗透 agent 运行规程（PentAGI 及其同类）
 
-**是什么**：vxcontrol/PentAGI，MIT + 可接受使用 EULA；多 agent 自治渗透，在 Docker 沙箱里
-调用 20+ 专业安全工具（2026-12-06 调研快照，star 数与细节会变，用前现查）。它适合回答
-「一个有意攻击者能从外面做到哪一步」，不适合当单元测试。
+**适用于 §3 L4 的全部自治 / 半自治 agent**（PentAGI、Strix、RedAmon、Xalgorix、Pentest-Swarm-AI、
+HexStrike、CyberStrikeAI、Cairn、T3MP3ST、Agent Zero 等）。它们会自己侦察、选工具、尝试利用，
+所以比扫描器要求更严。它们适合回答「一个有意攻击者能从外面做到哪一步」，不适合当单元测试。
+
+**PentAGI 单例**：vxcontrol/PentAGI，MIT + 可接受使用 EULA；多 agent 自治渗透，在 Docker 沙箱里
+调用 20+ 专业安全工具（2026-12-06 调研快照，细节会变，用前现查）。
 
 **跑前清单（全部打勾才启动）**：
 
 - [ ] allowlist 写好：只含沙箱实例的 host:port / 容器名；出网最小化。
 - [ ] 目标数据是假数据；无真实密钥、无用户数据、无生产凭据。
-- [ ] PentAGI 跑在独立 Docker network（`--internal` 或等价），不连宿主机内网。
-- [ ] 控制台只绑 127.0.0.1；不暴露公网；跑完销毁卷。
+- [ ] agent 跑在独立 Docker network（`--internal` 或等价），不连宿主机内网。
+- [ ] agent 的 Web 控制台只绑 127.0.0.1；不暴露公网；跑完销毁卷。
+      HexStrike、Cairn、Agent Zero 这类**默认无鉴权**的尤其要查。
 - [ ] 时间上限、停止条件、日志落盘目录已定。
-- [ ] 用户已点头（宪法第 7 条：授权提问）。
+- [ ] 用户已点头（宪法第 7 条：授权提问），且本轮只用一种自治 agent。
+- [ ] 过了黑名单自查：ARTEX 及其派生（Pojun / FORANG / ycode / ScopeWeaver）不用；
+      ARTEX 作者已下架，派生仓来源不明。
 
 **执行**：
 
 1. 起沙箱目标与被测插件，记下端口与进程身份。
-2. 起 PentAGI（docker compose），把 allowlist 作为 scope 写进任务描述。
+2. 起 agent（docker compose 或 CLI），把 allowlist 作为 scope 写进任务描述。
 3. 全程盯着：出现越界目标、破坏性动作、宿主失稳，立即停。
 4. 收集：发现列表（含 PoC / 请求响应）、严重度、Agent 的推理日志。
 5. 人审每一条：可复现 → 修；不可复现 → 降级或 `[未核验]`；误报 → 写判据。
 6. 销毁容器与卷，核对没有残留进程与端口。
 
-**不许做的**：拿 PentAGI 打生产或第三方；让它带真实凭据；把它的控制台挂公网；
-把它的「漏洞报告」不经验证直接当结论。
+**按 agent 的附加限制**：
+
+- Strix / Shannon 走白盒时只给被测扩展的源码目录，别给整个家目录。
+- CyberStrikeAI、Sage、echidna 带 C2 / WebShell 后渗透组件：只在完全隔离的实验室网络里跑。
+- HexStrike、Cairn、Agent Zero：先加鉴权或只绑本机，再启动。
+- T3MP3ST 是 harness：它把你的编码 agent 变攻击 agent，同一个 agent 会话不再做普通开发。
+
+**不许做的**：拿它们打生产或第三方；让它们带真实凭据；把控制台挂公网；
+把它们的「漏洞报告」不经验证直接当结论。
 
 ## 5. 判据与门槛（默认值，用户可改，计划里写明）
 
@@ -106,14 +228,14 @@
 ## 1. 交付物判定（类型 / 入口清单 / 外部依赖）
 ## 2. 测试面与用例（面 / 用例 / 命令 / 判据 / 必做或按需）
 ## 3. 阶梯与工具（L1–L5 各跑哪些）
-## 4. PentAGI（跑 / 不跑 + 理由；scope；停止条件）
+## 4. AI 渗透 agent（跑 / 不跑 + 理由；哪一个；scope；停止条件）
 ## 5. 结果（用例 / 实测 / 通过或失败 / 证据）
 ## 6. 发现与处置（修复 / 接受 / 误报 / 未核验）
 ## 7. 结论与残余风险
 ```
 
 回奏按三段：**结论**（压过哪些面、过没过）/ **证据**（命令 + 退出码 + 输出末 20 行）/
-**需你手动 + 风险**（PentAGI 要授权、soak 时长、未核验项）。
+**需你手动 + 风险**（AI 渗透 agent 要授权、soak 时长、未核验项）。
 
 ## 7. 常见假绿（每条都见过）
 
@@ -123,4 +245,6 @@
 - 故障注入没有断言，停了就算「测过」。
 - 把扫描器的「无发现」当成安全，不人审。
 - 用 `--yes` 跳过试运行保护，再声称「压过了」。
-- PentAGI 没跑，却在总结里写「已完成安全压测」。
+- AI 渗透 agent 没跑，却在总结里写「已完成安全压测」。
+- 跑了 agent 却不人审，把它的报告原样当结论。
+- 同一轮开两个自治 agent，证据混在一起分不清是谁打的。

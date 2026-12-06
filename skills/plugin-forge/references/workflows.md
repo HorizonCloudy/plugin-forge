@@ -105,18 +105,18 @@ skill-ops 主导（创建 → 查重 → 审计 → 应用），其余按需。
 ## Workflow I：压力测试（按交付物出定向计划）
 
 输入：一个已过 Workflow F 的可运行交付物（插件 / 扩展 / 形象包 / CLI）。
-产出：`stress-test-plan.md` + 执行结果 + 三段回奏。完整手册与 PentAGI 规程见 `references/stress-testing.md`。
+产出：`stress-test-plan.md` + 执行结果 + 三段回奏。完整手册、全量工具目录与 AI 渗透 agent 规程见 `references/stress-testing.md`。
 
 1. **定边界**：只打自己构建、跑在隔离沙箱里的目标；写 allowlist（目标 / 禁止项 / 时间窗 / 停止条件）。
-   PentAGI 是自治渗透 agent，另需用户明确点头。
+   AI 渗透 agent 是自治工具，另需用户明确点头。
 2. **判类型 → 选面**：按交付物类型选主测试面（输入 / 并发 / 资源 / 故障 / 恢复 / 安全），
    每面至少一个用例，标必做或按需。形象包只跑资源与畸形输入，不跑网络负载。
-3. **分层执行**：L1 属性 / 模糊 → L2 负载 → L3 故障注入 → L4 安全压测（ZAP / nuclei 基线 + PentAGI）
+3. **分层执行**：L1 属性 / 模糊 → L2 负载 → L3 故障注入 → L4 安全压测（ZAP / nuclei / ffuf 基线 + AI 渗透 agent）
    → L5 回归固化。小改动跑 L1 + L2 冒烟，中等 L1–L3，全量加 L4 与 30 分钟 soak。
-4. **PentAGI 门禁**：Docker 沙箱 + 隔离网络 + 假数据 + 控制台只绑本机；跑前人已点头；
+4. **AI 渗透 agent 门禁**：Docker 沙箱 + 隔离网络 + 假数据 + 控制台只绑本机；跑前人已点头；
    越界目标 / 破坏性动作 / 宿主失稳立即停。没跑就写「未跑 + 原因」，不许写成已压。
 5. **判据**：不崩、p95 / p99、错误率、内存有界、每条发现都有处置（修复 / 接受 / 误报 / 未核验）。
-6. **汇编**：lead 收 sandbox 的执行结果、security 的 PentAGI 授权与发现判定、reliability 的阈值复核，
+6. **汇编**：lead 收 sandbox 的执行结果、security 的渗透 agent 授权与发现判定、reliability 的阈值复核，
    出三段回奏。
 
 不适用：纯文档 / 纯文案（写明「无运行时面」）。
@@ -152,7 +152,7 @@ contract 封驳 → planner/architect **只改被驳部分** → 重新送审 �
 - [ ] 测试通过（正常路径 + ≥1 边界 + ≥1 错误输入）
 - [ ] 安全门禁过（`python ${FORGE_HOME}/scripts/security_audit.py <repo>` 四项评分：SEC-2 有发现阻断；总分 ≥90 放行；规则见 `references/security-checklist.md`）
 - [ ] **实际在隔离运行时加载过一次**（或明确标注"未验证"及原因），不是"文件写完就算"
-- [ ] **可运行交付物跑过 Workflow I**（或用户书面豁免）：压测计划 + 结果 + 每条发现的处置；PentAGI 没跑时写明原因
+- [ ] **可运行交付物跑过 Workflow I**（或用户书面豁免）：压测计划 + 结果 + 每条发现的处置；AI 渗透 agent 没跑时写明原因
 - [ ] **交付前贴 §6 闸门快照**：`SKILL.md` §6 三条各一行实测结论（贴快照、每项写实、命中即返工）；只写「未命中」不算写实
 
 ## 三段回奏（最终交付格式）
