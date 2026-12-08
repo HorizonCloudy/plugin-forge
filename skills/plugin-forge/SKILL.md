@@ -78,6 +78,7 @@ metadata:
 | 生态 / 市场缺口分析 | E |
 | 交付前真实冒烟 | F |
 | 压力测试（定向压测计划 + AI 渗透 agent 安全压测） | I（见 `references/stress-testing.md`） |
+| 收尾 / 打包 / 拆沙箱 / 清垃圾 / 整理工作空间 | J（见 `references/wrap-up.md`） |
 | 文档 / 报告交付 | G |
 | 宿主破坏性变更影响审计（插件机队还活着吗 / 要不要回上游） | H |
 | 快速问答 | 直接答，不开流程 |
@@ -91,8 +92,9 @@ metadata:
 | 我要… | 看这里 |
 |---|---|
 | 完整团队宪法 | `references/constitution.md` |
-| 工作流 A–I 阶段表 + 验收清单 | `references/workflows.md` |
+| 工作流 A–I 阶段表 + 验收清单（Workflow J 见下一行） | `references/workflows.md` |
 | 压力测试计划、测试面、工具目录、AI 渗透 agent 规程 | `references/stress-testing.md` |
+| 收尾：打包 / 拆沙箱 / 清垃圾 / 整理工作空间的规矩与清单 | `references/wrap-up.md` |
 | 写作风格门禁（反 slop，中英） | `references/style-anti-slop.md` |
 | N.E.K.O 扩展调研笔记 | `references/neko/`（冲突时以 profile-neko 为准） |
 | 给新平台写 profile | `references/profile-template.md` |

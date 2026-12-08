@@ -9,9 +9,9 @@ gh api repos/Project-N-E-K-O/N.E.K.O/contents/scripts/custom_channels/neko_chann
 - 返回 sha → NekoClaw 重写切换点（issue #3683 的 PR3）尚未进 main，§3/§7 契约仍有效；
 - 返回 404 → 切换点已进 main：§3/§7 视为**过期**，先按新 main 重核再用，重核不了的标 [未核验]；
 - 本机宿主版本已含切换点 → 同 404 处理。
-- **最近一次全量重核：2026-12-06**。上游 main 为 `6cc13b8aa`（同日先在 `3653f53a1` 上重核，随后上游又前进，复跑到 6cc13b8aa）。
+- **最近一次全量重核：2026-12-08**。上游 main 为 `6e7280576`（2026-12-06 曾在 `3653f53a1` / `6cc13b8aa` 上重核，上游随后继续前进，2026-12-08 复跑到 6e7280576）。
   `python scripts/profile_drift.py --strict` 现在一次核对两份文档（本文件与 `skills/neko-plugin-sandbox/SKILL.md`），
-  在 `6cc13b8aa` 上报「锚点 143 条、漂移 0、核不了 0、取不到 0、写法核不了 0」（2026-12-06 实跑），
+  在 `6e7280576` 上报「锚点 143 条、漂移 0、核不了 0、取不到 0、写法核不了 0」（2026-12-08 实跑），
   CI 里这一步阻塞。**这几个数随文档变，别抄进新结论，跑一次命令自己取。**
   裸文件名写锚点会被「写法核不了」拦住：上游同名文件成把（技能说明文件 36 份、README 28 份、
   清单文件 16 份，2026-11-18 实数）。指认本仓自己的文件要写仓内相对路径。
@@ -34,7 +34,7 @@ gh api repos/Project-N-E-K-O/N.E.K.O/contents/scripts/custom_channels/neko_chann
 
 
 > 首例平台 profile。团队核心平台无关，接入别的平台请另写 profile，不要改本文件语义。
-> **核验基线：带行号的锚点以 main `6cc13b8aa`（2026-12-06 重核）为准**，由 `scripts/profile_drift.py --strict` 在 CI 里逐条把门；上一批 `3653f53a13a41334f56b73afc8cf5b477923dad4`（同日）、`db81c1be0fc18259b651ec9902c4d3ef8e5e52ac`（2026-11-17）与 `acfbdbc50d88ac243dbe95ee6f364a1e83620bc3`（2026-11-15）只对本文没带行号、也没有被探针覆盖的那几组仍然有效，引用前跑文首 ⓪ 的门禁；更早的 main @ `0984249`（源码在 `d597dae` 2026-11-10 实读）仅作为 §10 历史记录保留**；
+> **核验基线：带行号的锚点以 main `6e7280576`（2026-12-08 重核）为准**，由 `scripts/profile_drift.py --strict` 在 CI 里逐条把门；上一批 `6cc13b8aa`、`3653f53a13a41334f56b73afc8cf5b477923dad4`（2026-12-06）、`db81c1be0fc18259b651ec9902c4d3ef8e5e52ac`（2026-11-17）与 `acfbdbc50d88ac243dbe95ee6f364a1e83620bc3`（2026-11-15）只对本文没带行号、也没有被探针覆盖的那几组仍然有效，引用前跑文首 ⓪ 的门禁；更早的 main @ `0984249`（源码在 `d597dae` 2026-11-10 实读）仅作为 §10 历史记录保留**；
 > 沙箱契约另经 `neko-plugin-sandbox` 复核（commit `645da54`，2026-11-07）。
 > 每条能力面结论带 `文件:符号名`（裸行号随上游 PR 漂移，不单独作锚；确需行号时同时给符号名）。上游若升版，先复核再改。
 
@@ -82,7 +82,7 @@ gh api repos/Project-N-E-K-O/N.E.K.O/contents/scripts/custom_channels/neko_chann
 - ctx 侧：`push_message` `[FACT] plugin/core/context.py: push_message`（2076 行，pinned 3653f53a1，2026-12-06 实读；部分 v1 参数上游已标 deprecated）、`push_message_async` `[FACT] plugin/core/context.py: push_message_async`（2538 行，读于 3653f53a1，2026-12-06；只是 `asyncio.to_thread` 包同步 `push_message`，不做参数翻译）、
   `export_push` / `export_push_async` 共支持 **五类** `export_type`：`text` / `json` / `url` / `binary` / `binary_url`，其余值抛 `ValueError`；`export_push_{text,binary,url,binary_url}` 各有 普通 / `_async` / `_sync` 三个包装，**`json` 没有包装**，只能 `export_push(export_type="json", json_data=...)`（要显式异步就同参换 `export_push_async`；包装只覆盖 text/binary/url/binary_url 四类）；内联 `binary` 受 `EXPORT_INLINE_BINARY_MAX_BYTES` 限制 `[FACT] plugin/core/context.py: _export_push_async 的 export_type 分支（1763-1776 行，pinned 3653f53a1，2026-12-06 实读）`；
   `run_id` 只有经 `/runs` 执行的入口才自动拿到：宿主从 `args._ctx["run_id"]` 注入运行域（`plugin/core/entry_executor.py: _run_scope(host_context.get("run_id"))`，508 行，读于 6cc13b8aa，2026-12-06）。**需要** `run_id` 的只有 `ctx.export_push*` 与 run 状态/进度类（`run_update*` / `run_progress*`）：它们走 `require_run_id`，在 `/runs` 之外调用又没显式传 `run_id=` 才抛 `RuntimeError`；`push_message` / `push_message_async` **不需要** `run_id` `[FACT] plugin/core/context.py: require_run_id（1663-1667）、_export_push_async def 1736 与调用 1809、_run_update_async def 1895 与调用 1949；均读于 3653f53a1，2026-12-06`。
-- 使魔把可见入口当工具调，只拿到交办那句话＋用户原话（无对话历史）：入口的 `description` / `input_schema` 必须脱离对话历史自解释；叫停时宿主调 `POST /runs/{id}/cancel`，运行中的入口可能被 `asyncio.CancelledError` 中途打断（做到一半不能停的操作要自己收尾）；同一入口可能被**重复调用**，所以写文件 / 发消息 / 扣款类入口要幂等；`args._ctx` 注入 `lanlan_name` / `conversation_id` / `entry_timeout` / `latest_user_request`。`[FACT] 符号存在性已在 main 3653f53a1 由探针核过（2026-12-06；渠道名 NekoClaw→NekoPower，语义实读仍是 2026-11-15 那次）：入口当工具 = nekopower/host/gateway.py: _definition（916）；无对话历史 = nekopower/host/task_agents/opening.py: TaskAgentManager._opening（525；原 _brief，上游后拆成交办消息 _opening 与 system prompt，现为 _base_instructions）；_ctx 四键注入 = nekopower/host/plugin_runs.py: PluginRunner.run_entry（584；run_id 另由 plugin/runs/manager.py: _execute_run 补；latest_user_request 用 if latest_user_request: 条件写入，她自发起的轮次可能缺省，读它要带默认值）；叫停路由 = plugin/server/routes/runs.py: runs_cancel，agent 侧发起 = nekopower/host/plugin_runs.py: PluginRunner._send_cancel（513）；被打断 = plugin/core/rpc.py: RpcDispatcher.submit（RPC_CANCEL → task.cancel()）＋ plugin/core/entry_executor.py: execute_entry_command（CancelledError → CANCELLED）；control_ingress.py 只在取消准入处（ControlIngress._admit）；并发 = config/nekopower_settings.py: TASK_AGENT_MAX_CONCURRENT（520）；issue #3683 §4.2『没变的』_ctx 条、§4.2『行为变了』第 2/4/5/7 条、§5 自查 5、6、8`
+- 使魔把可见入口当工具调，只拿到交办那句话＋用户原话（无对话历史）：入口的 `description` / `input_schema` 必须脱离对话历史自解释；叫停时宿主调 `POST /runs/{id}/cancel`，运行中的入口可能被 `asyncio.CancelledError` 中途打断（做到一半不能停的操作要自己收尾）；同一入口可能被**重复调用**，所以写文件 / 发消息 / 扣款类入口要幂等；`args._ctx` 注入 `lanlan_name` / `conversation_id` / `entry_timeout` / `latest_user_request`。`[FACT] 符号存在性已在 main 3653f53a1 由探针核过（2026-12-06；渠道名 NekoClaw→NekoPower，语义实读仍是 2026-11-15 那次）：入口当工具 = nekopower/host/gateway.py: _definition（916）；无对话历史 = nekopower/host/task_agents/opening.py: TaskAgentManager._opening（525；原 _brief，上游后拆成交办消息 _opening 与 system prompt，现为 _base_instructions）；_ctx 四键注入 = nekopower/host/plugin_runs.py: PluginRunner.run_entry（584；run_id 另由 plugin/runs/manager.py: _execute_run 补；latest_user_request 用 if latest_user_request: 条件写入，她自发起的轮次可能缺省，读它要带默认值）；叫停路由 = plugin/server/routes/runs.py: runs_cancel，agent 侧发起 = nekopower/host/plugin_runs.py: PluginRunner._send_cancel（513）；被打断 = plugin/core/rpc.py: RpcDispatcher.submit（RPC_CANCEL → task.cancel()）＋ plugin/core/entry_executor.py: execute_entry_command（CancelledError → CANCELLED）；control_ingress.py 只在取消准入处（ControlIngress._admit）；并发 = config/nekopower_settings.py: TASK_AGENT_MAX_CONCURRENT（525）；issue #3683 §4.2『没变的』_ctx 条、§4.2『行为变了』第 2/4/5/7 条、§5 自查 5、6、8`
 - `@plugin_entry` 可声明 `params`（Pydantic 自动生 `input_schema`）、`llm_result_model` / `llm_result_fields`（`@llm_tool` 只有 `parameters`=手写字面 JSON Schema，无这三项）
   `[FACT] plugin/sdk/plugin/decorators.py: plugin_entry 签名（params/llm_result_fields/llm_result_model 96/102/103）、docs/plugins/sdk-reference.md: LLM Result Field Filtering 节 246；宿主侧只透传已解析的 input_schema/llm_result_schema：plugin/core/communication.py: _handle_entry_update（input_schema 透传在 1034）、plugin/core/registry.py: `_set_declared_result_fields` def 在 1062 行、`_entry_preview` 在 1077 行（该函数到 1114；旧的 `_router_entry_preview` 已被它取代）；以上行号均读于 3653f53a1，2026-12-06；两文件内 llm_result_model 零命中；旧 GUIDE 已从 main 删除`。
 - **最小骨架四件**（优先跑 §8 的 `uv run neko-plugin init <id>`；无 CLI 时按这四件手写，不要自造 key）：
@@ -268,7 +268,7 @@ gh api repos/Project-N-E-K-O/N.E.K.O/contents/scripts/custom_channels/neko_chann
   插件稳定契约由宿主承诺守住（/runs、push_message、@llm_tool、args._ctx 的
   lanlan_name/conversation_id/entry_timeout/latest_user_request、delivery 元数据）；但**调用方从两阶段判断器
   换成"使魔"把入口当工具调**——description/input_schema 要能脱离对话历史自解释、
-  取消真正打到插件（POST /runs/{id}/cancel）、默认**同时干活的使魔上限 10**（`config/nekopower_settings.py: TASK_AGENT_MAX_CONCURRENT`（:520），不是入口并发）、同一入口可能被重复调用。
+  取消真正打到插件（POST /runs/{id}/cancel）、默认**同时干活的使魔上限 10**（`config/nekopower_settings.py: TASK_AGENT_MAX_CONCURRENT`（:525），不是入口并发）、同一入口可能被重复调用。
   PR3 删旧分析器的派工路径（`neko_channel.py` 等）与 `brain.*` / `app.agent_server` 内部件；**48915 Tool Server 与端口不变**（设计稿「进程形态不变」段、`[FACT] config/network.py: TOOL_SERVER_PORT = _read_port_env("TOOL_SERVER_PORT", 48915)`（:210 读于 3653f53a1，仍可被 `NEKO_TOOL_SERVER_PORT` 覆盖））；PR4 删随包 Chromium +
   playwright 运行依赖。新插件一律不写 48915/brain.* 依赖、不靠宿主 playwright；
   重核义务已落实为文首 ⓪ 陈旧门禁（一条命令自动判定，不靠记性）。
